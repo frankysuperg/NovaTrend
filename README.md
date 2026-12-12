@@ -11,41 +11,26 @@
 
 ---
 
-## Iniciar en Windows
+## Start on Windows
 
-1. Instala `uv` si no esta disponible y conserva la configuracion del proyecto en `.env`. Usa `.env.example` como referencia, sin compartir claves ni contrasenas.
-2. Haz doble clic en **Iniciar_NovaTrend.bat**, ubicado en esta carpeta.
-3. Cuando el servidor este listo, abre [NovaTrend](http://127.0.0.1:8000) en tu navegador.
+1. Install `uv` if it is not available and keep your project configuration in `.env`. Use `.env.example` as a reference, without sharing keys or passwords.
+2. Double-click **Iniciar_NovaTrend.bat**, located in this folder.
+3. Once the server is ready, open [NovaTrend](http://127.0.0.1:8000) in your browser.
 
-El lanzador abre el programa en la terminal, trabaja desde la carpeta del proyecto y utiliza un entorno `.venv` local. En la primera ejecucion, `uv` puede descargar Python y las dependencias necesarias; requiere conexion a internet. La preparacion de los datos puede tardar unos minutos.
+The launcher opens the program in the terminal, runs from the project folder, and uses a local `.venv` environment. On the first run, `uv` may download Python and the required dependencies; an internet connection is required. Data preparation can take a few minutes.
 
-Deja la terminal abierta mientras utilizas NovaTrend. Para detenerlo, pulsa **Ctrl+C**. Si aparece un error, la ventana permanece abierta para poder leerlo. Si el puerto 8000 esta ocupado, cierra la instancia anterior antes de volver a iniciar.
+Leave the terminal open while using NovaTrend. To stop it, press **Ctrl+C**. If an error occurs, the window stays open so you can read it. If port 8000 is in use, close the previous instance before starting again.
 
-No abras `index.html` directamente: el dashboard necesita el servidor para consultar los datos.
+Do not open `index.html` directly: the dashboard needs the server to query the data.
 
-## Inicio desde terminal
+## Start from the terminal
 
-Desde esta carpeta:
+From this folder:
 
 ```powershell
 .\Iniciar_NovaTrend.bat
-```
 
-Para comprobar las rutas del lanzador y la disponibilidad de `uv`, sin iniciar el servidor ni instalar dependencias:
-
-```powershell
-.\Iniciar_NovaTrend.bat --check
-```
-
-## Configuracion y datos
-
-Las funciones disponibles dependen de la configuracion de `.env`, de los datos y reportes del proyecto y de las credenciales de los servicios conectados. Consulta [la documentacion de la API](docs/api.md) para mas detalles.
-
-## Overview
-
-**Glazed Co.** is a fictional U.S. chain of donut, coffee and bakery stores located in airports, train stations, bus terminals and a resort. The dataset is **100% synthetic** (USD, 2025-10-01 to 2026-09-30) and covers **20 sites and 38 stores**. It deliberately includes real-world messiness: store openings, closures and temporary shutdowns, perishables with 1-3 day shelf lives, stock-outs, waste, and late or short supplier deliveries.
-
-This project turns that raw data into decisions. It cleans the data, forecasts weekly demand, recommends what to reorder, flags anomalies, answers business questions in plain language, and presents everything in a dashboard that can be filtered by store.
+This project turns raw data into decisions. It cleans the data, forecasts weekly demand, recommends what to reorder, flags anomalies, answers business questions in plain language, and presents everything in a dashboard that can be filtered by store.
 
 > The dataset was provided for a hackathon and is for that use only. It must not be redistributed or presented as real data.
 
