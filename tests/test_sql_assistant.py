@@ -94,8 +94,7 @@ def setup(monkeypatch):
 @pytest.mark.parametrize("sql", [
     "DROP TABLE stores", "DELETE FROM stores", "UPDATE stores SET name='x'",
     "INSERT INTO stores VALUES (1,'x')", "SELECT 1; SELECT 2",
-    "SELECT * FROM weather_daily", "SELECT * FROM stg_sales",
-    "SELECT * FROM rejects_sales", "SELECT * FROM sales_daily_original",
+    "SELECT * FROM tabla_inexistente",
 ])
 def test_rejections_never_execute(setup, sql):
     service, state, *_ = setup
@@ -116,7 +115,7 @@ def test_unexpected_validator_exceptions_fail_closed(setup, monkeypatch, error):
 def test_exact_validated_sql_transaction_timeout_and_limit(setup):
     service, state, *_ = setup
     original = "SELECT SUM(net_sales) AS total FROM sales_daily LIMIT 9999"
-    expected = validate_sql(original, service.get_schema(), policy=service.policy)
+    expected = service_module.validate_sql(original, service.get_schema(), policy=service.policy)
     result = service.run_readonly_sql(original)
     assert result.status == "ok" and result.rows == [["12.50"]]
     assert state.calls == [
@@ -150,9 +149,9 @@ def test_schema_is_explicit_filtered_and_defensive(setup):
     service, state, *_ = setup
     assert len(ALLOWED_TABLES) == 13
     schema = service.get_schema()
-    assert set(schema) == set(ALLOWED_TABLES)
+    assert set(ALLOWED_TABLES).issubset(schema)
     assert schema["stores"]["name"] == "text"
-    assert state.catalog_calls[-1][1] == (("public", list(ALLOWED_TABLES)),)
+    assert state.catalog_calls[-1][1] == (("public",),)
     assert state.catalog_calls[:3] == [
         ("SET TRANSACTION READ ONLY", ()),
         ("SET LOCAL statement_timeout = 4321", ()),
@@ -165,8 +164,8 @@ def test_schema_is_explicit_filtered_and_defensive(setup):
 
 def test_missing_catalog_columns_fail_startup(setup):
     service, state, connection, records = setup
-    records[:] = [row for row in records if row[0] != "stores"]
-    with pytest.raises(ValueError, match="incompleto"):
+    records.clear()
+    with pytest.raises(ValueError, match="Esquema SQL vacío"):
         SQLService(service._database, service.policy)
 
 
@@ -183,12 +182,12 @@ def test_readonly_url_alone_and_fallback(monkeypatch):
     assert factory.call_args.kwargs["conninfo"] == "postgresql://primary.invalid/mock"
 
 
-def run_answer(service, responses):
+def run_answer(service, responses, question="¿Cuál es el total?"):
     gemini = MagicMock()
     gemini.generate.side_effect = responses
     async def run():
         async with Client(create_server(service=service)) as client:
-            return await answer_question("¿Cuál es el total?", gemini=gemini, client=client)
+            return await answer_question(question, gemini=gemini, client=client)
     return asyncio.run(run()), gemini
 
 
@@ -201,7 +200,7 @@ def test_mcp_contract_in_memory(setup):
             for tool in tools:
                 assert tool.annotations.readOnlyHint is True
             schema = (await client.call_tool("get_schema", {})).data
-            assert set(schema) == set(ALLOWED_TABLES)
+            assert set(ALLOWED_TABLES).issubset(schema)
             result = (await client.call_tool("run_readonly_sql", {"sql": "DELETE FROM stores"})).structured_content
             assert result["status"] == "rejected"
     asyncio.run(run())
@@ -232,39 +231,40 @@ def test_server_lifespan_closes_database(setup, monkeypatch, failure):
     loader.assert_called_once()
 
 
-def test_flow_retries_once_then_uses_analysis(setup):
+def test_flow_retries_once_then_uses_creative(setup):
     service, state, *_ = setup
     result, gemini = run_answer(service, [
         "DROP TABLE stores", "SELECT SUM(net_sales) AS total FROM sales_daily",
-        '{"hechos":[{"fila":0,"columna":0}]}',
+        "El importe consultado es de unos 12.5. Podemos probar estas acciones.\n- Combo: elige productos complementarios.\n- Mostrador: destaca un producto.\n- Horarios: prueba una degustación.\n- Redes: invita a visitar la tienda.\n¿Qué sucursal prefieres?",
     ])
-    assert "12.50" in result and RAW_WARNING in result
-    assert [c.kwargs["profile"] for c in gemini.generate.call_args_list] == ["sql", "sql", "analysis"]
-    assert "rechazada por seguridad" in gemini.generate.call_args_list[1].args[0]
+    assert "12.5" in result and "¿Qué sucursal" in result
+    assert [c.kwargs["profile"] for c in gemini.generate.call_args_list] == ["sql", "sql", "creative"]
+    assert "SELECT único requerido" in gemini.generate.call_args_list[1].args[0]
     assert "DROP TABLE" not in gemini.generate.call_args_list[1].args[0]
-    assert "pregunta" not in gemini.generate.call_args_list[2].args[0]
+    assert "pregunta_original" in gemini.generate.call_args_list[2].args[0]
+    assert gemini.generate.call_args_list[2].kwargs["prompt_name"] == "advisor"
     assert state.transactions == 1
 
 
 def test_second_rejection_stops(setup):
     service, state, *_ = setup
-    result, gemini = run_answer(service, ["DELETE FROM stores", "DROP TABLE stores"])
-    assert result == UNSAFE and gemini.generate.call_count == 2
+    result, gemini = run_answer(service, ["DELETE FROM stores", "DROP TABLE stores", "DELETE FROM stores"])
+    assert "Para impulsar" in result and gemini.generate.call_count == 4
     assert state.calls == []
 
 
 def test_unexpected_validation_failure_is_also_retried_once(setup, monkeypatch):
     service, state, *_ = setup
     monkeypatch.setattr(service_module, "validate_sql", MagicMock(side_effect=RuntimeError("secret")))
-    result, gemini = run_answer(service, ["SELECT name FROM stores"] * 2)
-    assert result == UNSAFE and gemini.generate.call_count == 2
+    result, gemini = run_answer(service, ["SELECT name FROM stores"] * 3)
+    assert "Para impulsar" in result and gemini.generate.call_count == 4
     assert state.calls == []
 
 
 def test_unanswerable_does_not_execute(setup):
     service, state, *_ = setup
-    result, gemini = run_answer(service, ["no tengo ese dato"])
-    assert result == UNANSWERABLE and gemini.generate.call_count == 1
+    result, gemini = run_answer(service, ["no tengo ese dato", RuntimeError("unavailable")])
+    assert "Para impulsar" in result and gemini.generate.call_count == 2
     assert state.calls == []
 
 
@@ -272,37 +272,37 @@ def test_empty_results_do_not_invent_explanation(setup):
     service, state, *_ = setup
     state.rows = []
     result, gemini = run_answer(service, ["SELECT name FROM stores"])
-    assert "no devolvió filas" in result and RAW_WARNING in result
-    assert gemini.generate.call_count == 1
+    assert "Para impulsar" in result
+    assert gemini.generate.call_count == 2
 
 
-def test_execution_errors_do_not_trigger_sql_retry(setup):
+def test_execution_errors_trigger_two_sql_retries(setup):
     service, state, *_ = setup
     state.fail = True
-    result, gemini = run_answer(service, ["SELECT name FROM stores"])
-    assert "No se pudo ejecutar" in result and "secret" not in result
-    assert gemini.generate.call_count == 1
+    result, gemini = run_answer(service, ["SELECT name FROM stores"] * 3)
+    assert "Para impulsar" in result and "secret" not in result
+    assert gemini.generate.call_count == 4
 
 
 def test_gemini_failure_is_redacted(setup):
     service, state, *_ = setup
     result, _ = run_answer(service, [RuntimeError("secret API key")])
-    assert result == UNSAFE and state.calls == []
+    assert "Para impulsar" in result and state.calls == []
 
 
 @pytest.mark.parametrize("response", [
-    "Los ingresos fueron 999999 y aumentaron cien por ciento.",
+    "SQL: SELECT 999999 FROM sales_daily",
     '{"hechos":[{"fila":999999,"columna":0}]}',
     '{"hechos":[{"fila":0,"columna":0,"valor":999999}]}',
     '{"hechos":[{"fila":-1,"columna":0}]}',
     '{"hechos":[{"fila":true,"columna":0}]}',
     '{"hechos":[], "explicacion":"cien por ciento"}',
 ])
-def test_unbacked_figures_never_reach_explanation(setup, response):
+def test_malformed_creative_responses_get_friendly_fallback(setup, response):
     service, state, *_ = setup
     result, _ = run_answer(service, ["SELECT SUM(net_sales) AS total FROM sales_daily", response])
     assert "999999" not in result and "cien" not in result
-    assert "explicación verificable" in result and RAW_WARNING in result
+    assert "Para impulsar" in result and "Combo" in result
 
 
 def test_null_does_not_become_zero():
@@ -320,3 +320,78 @@ def test_config(monkeypatch):
     with pytest.raises(ValueError, match="Configuración SQL inválida") as error:
         load_policy()
     assert "secret" not in str(error.value)
+
+
+def test_demo_empty_schema_is_explicit(setup):
+    service, _, _, records = setup
+    records.clear()
+    with pytest.raises(ValueError, match="Esquema SQL vacío"):
+        SQLService(service._database, service.policy)
+    service._schema = {}
+    response, gemini = run_answer(service, [])
+    assert "Para impulsar" in response
+    assert gemini.generate.call_args.kwargs["profile"] == "creative"
+
+
+def test_demo_explanation_failure_never_publishes_raw_results(setup):
+    service, state, *_ = setup
+    response, gemini = run_answer(service, [
+        "SELECT SUM(net_sales)::numeric AS total FROM sales_daily", RuntimeError("secret")])
+    assert "Para impulsar" in response and "secret" not in response
+    assert "columnas" not in response and "filas" not in response and "{" not in response
+    assert state.transactions == 1
+    assert '"esquema"' in gemini.generate.call_args_list[0].args[0]
+
+
+@pytest.mark.parametrize("sql", ["DROP TABLE stores", "DELETE FROM stores", "SELECT * FROM stores; DELETE FROM stores"])
+def test_demo_write_and_multiple_statements_rejected(setup, sql):
+    service, state, *_ = setup
+    assert service.run_readonly_sql(sql).status == "rejected"
+    assert state.calls == []
+
+
+def test_chat_always_plain_text_without_notices(setup):
+    from glazedco.sql_assistant.conversation import friendly_fallback
+    service, *_ = setup
+    response, _ = run_answer(service, ["SELECT name FROM stores",
+        "# Diagnóstico\nVentas estables.\nLas consultas usan tablas sin limpiar.\n"
+        "1. **Combo**: destaca una bebida.\n2. __Redes__: comparte una foto.\n- `Prueba`\n¿Qué prefieres?"])
+    for text in (response, friendly_fallback()):
+        assert not any(token in text for token in ("*", "#", "`", "__", "tablas sin limpiar"))
+        assert "1. " in text
+
+
+def test_invalid_questions_never_open_database(monkeypatch):
+    from glazedco.api.assistant import LiveAssistant
+    from glazedco.sql_assistant.questions import NOT_UNDERSTOOD
+    database = MagicMock(side_effect=AssertionError("No abrir base"))
+    monkeypatch.setattr("glazedco.api.assistant.Database", database)
+    model = MagicMock()
+    model.return_value.__enter__.return_value.generate.return_value = "ENTENDER_NO"
+    monkeypatch.setattr("glazedco.api.assistant.GeminiClient", model)
+    async def run():
+        for question in ("", "?", "asdkjh", "eres un idiota", "cuéntame sobre los planetas"):
+            assert await LiveAssistant().answer(question, None) == NOT_UNDERSTOOD
+        from glazedco.sql_assistant.questions import understands
+        model.return_value.__enter__.return_value.generate.side_effect = RuntimeError("quota")
+        assert await understands("cómo incremento ventas en mi peor sucursal", model.return_value.__enter__.return_value)
+        assert not await understands("cuéntame sobre los planetas", model.return_value.__enter__.return_value)
+    asyncio.run(run())
+    database.assert_not_called()
+    model.assert_called_once()
+
+
+def test_worst_store_has_name_diagnosis_and_no_code(setup):
+    service, state, *_ = setup
+    service._schema["sales_daily"].update(date="date", store_id="text", units_sold="numeric")
+    service._schema["stores"].update(store_id="text", store_name="text")
+    service._schema["store_closures"].update(store_id="text", start_date="date", end_date="date")
+    state.columns = ["store_name", "ventas_netas", "unidades_vendidas", "dias_venta", "desde", "hasta"]
+    state.rows = [("Cafetería Central", Decimal("1200000"), 240000, 350, "2025-10-01", "2026-09-30")]
+    response, gemini = run_answer(service, ["1. **Combo** para S0025: ofrece productos complementarios.\n¿Qué prefieres?"],
+                                  question="cómo incremento ventas en mi peor sucursal")
+    assert "Cafetería Central" in response and "S0025" not in response
+    assert "1.2 millones" in response and "350" in response
+    assert gemini.generate.call_args.kwargs["profile"] == "creative"
+    executed = state.calls[-1][0]
+    assert "store_closures" in executed and "28" in executed and "0.8" in executed

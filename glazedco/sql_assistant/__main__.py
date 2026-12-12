@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+import logging
 
 from fastmcp import Client
 
@@ -18,6 +19,7 @@ async def _answer(question: str) -> str:
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     parser = argparse.ArgumentParser(description="Asistente SQL de solo lectura")
     parser.add_argument("--question", help="Pregunta de negocio; omitir para MCP stdio")
     args = parser.parse_args()

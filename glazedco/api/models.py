@@ -80,6 +80,21 @@ class Replenishment(Model):
     stock_seguridad: float | None
     fuente_desviacion: str
     valores_por_defecto: bool
+    product_name: str | None = None
+    store_name: str | None = None
+    razon_pedido: str | None = None
+    punto_pedido: float | None = None
+    plazo_entrega_dias: float | None = None
+    vida_util_dias: float | None = None
+    vida_util_limita: bool = False
+    cobertura_semanas: float | None = None
+    existencias: float | None = None
+    unidades_en_camino: float | None = None
+    sin_historial_suficiente: bool = False
+    costo_confiable: bool | None = None
+    inventario_valido: bool | None = None
+    fecha_corte: date | None = None
+    cierre_al_corte: bool = False
 
 
 class Anomaly(Model):
@@ -147,7 +162,7 @@ class Summary(Scope):
 
 class Question(Model):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    pregunta: str = Field(min_length=1, max_length=4000)
+    pregunta: str = Field(max_length=4000)
 
 
 class Answer(Scope):

@@ -33,10 +33,13 @@ class GeminiClient:
         self._sdk = sdk_client if sdk_client is not None else genai.Client(api_key=self.config.api_key)
 
     def generate(self, contents: str, *, profile: Profile = "analysis",
-                 response_schema: dict[str, object] | None = None) -> str:
+                 response_schema: dict[str, object] | None = None,
+                 prompt_name: Literal["advisor", "intent"] | None = None) -> str:
         if profile not in TEMPERATURES:
             raise ValueError("Perfil no admitido: usa analysis, sql o creative.")
-        instruction = (PROMPTS / f"{profile}.txt").read_text(encoding="utf-8")
+        if prompt_name == "advisor" and profile != "creative":
+            raise ValueError("El asesor conversacional requiere el perfil creative.")
+        instruction = (PROMPTS / f"{prompt_name or profile}.txt").read_text(encoding="utf-8")
         config = types.GenerateContentConfig(
             temperature=TEMPERATURES[profile], system_instruction=instruction,
         )

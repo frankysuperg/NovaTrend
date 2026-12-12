@@ -14,6 +14,10 @@ from .assistant import Assistant, LiveAssistant
 from .data import Dashboard, records
 from .errors import APIError
 from .startup import StartupState
+from .replenishment_view import presentation_fields
+from .impact_summary import ImpactSummary, summarize_impact
+from glazedco.sql_assistant.questions import NOT_UNDERSTOOD, invalid_question
+from glazedco.sql_assistant.conversation import plain_text
 from glazedco.strategies.service import StrategyService
 from .models import (
     Alert, Anomaly, Answer, ErrorDetail, ErrorResponse, ForecastResponse, MarginResponse,
@@ -103,6 +107,11 @@ def create_app(*, dashboard: Dashboard | None = None, assistant: Assistant | Non
     def margin(sucursal: Branch = None):
         return MarginResponse(**data.scope(sucursal).model_dump(), margen=data.margin(sucursal))
 
+    @app.get("/api/impacto", response_model=ImpactSummary)
+    def economic_impact(sucursal: Branch = None):
+        data.scope(sucursal)
+        return summarize_impact(data.tables(), data.config.as_of_date, sucursal)
+
     @app.get("/api/pronostico/semanal", response_model=ForecastResponse)
     def forecast(sucursal: Branch = None):
         return data.forecast(sucursal)
@@ -110,7 +119,8 @@ def create_app(*, dashboard: Dashboard | None = None, assistant: Assistant | Non
     @app.get("/api/reabastecimiento", response_model=Page[Replenishment])
     def replenishment(sucursal: Branch = None, limite: Limit = 100, desplazamiento: Offset = 0):
         scope = data.scope(sucursal)
-        return _page(records(data.recommendations(sucursal)), scope, limite, desplazamiento)
+        rows = presentation_fields(data.recommendations(sucursal), data.tables(), data.config.as_of_date)
+        return _page(records(rows), scope, limite, desplazamiento)
 
     @app.get("/api/anomalias", response_model=Page[Anomaly])
     def anomalies(sucursal: Branch = None, limite: Limit = 100, desplazamiento: Offset = 0):
@@ -135,9 +145,11 @@ def create_app(*, dashboard: Dashboard | None = None, assistant: Assistant | Non
 
     @app.post("/api/asistente", response_model=Answer)
     async def ask(body: Question, sucursal: Branch = None):
+        if invalid_question(body.pregunta):
+            return Answer(sucursal=sucursal, vista=sucursal or "Todas las sucursales", respuesta=NOT_UNDERSTOOD)
         scope = await to_thread.run_sync(data.scope, sucursal)
         answer = await assistant_service.answer(body.pregunta, sucursal)
-        return Answer(**scope.model_dump(), respuesta=answer)
+        return Answer(**scope.model_dump(), respuesta=plain_text(answer))
 
     @app.post("/api/tendencias/estrategias", response_model=StrategyResponse)
     async def strategies(body: StrategyRequest, sucursal: Branch = None):

@@ -1,6 +1,7 @@
 """Adaptador HTTP del flujo MCP existente con restricción de sucursal por AST."""
 
 from contextlib import ExitStack
+import logging
 from typing import Protocol
 
 from anyio import to_thread
@@ -10,11 +11,13 @@ from sqlglot.optimizer.scope import traverse_scope
 
 from glazedco.db import Database
 from glazedco.gemini import GeminiClient
-from glazedco.sql_assistant.assistant import UNSAFE, answer_question
+from glazedco.sql_assistant.assistant import UNSAFE, answer_question, fallback
+from glazedco.sql_assistant.conversation import advise
+from glazedco.sql_assistant.questions import NOT_UNDERSTOOD, invalid_question, understands
 from glazedco.sql_assistant.config import load_policy
 from glazedco.sql_assistant.server import create_server
 from glazedco.sql_assistant.service import QueryResult, SQLService
-from glazedco.sql_validator import validate_sql
+from glazedco.sql_assistant.query import validate_sql
 from .errors import APIError
 
 
@@ -54,14 +57,28 @@ class StoreSQLService:
 
 class LiveAssistant:
     async def answer(self, question: str, store: str | None) -> str:
+        if invalid_question(question):
+            return NOT_UNDERSTOOD
+        schema: dict = {}
         with ExitStack() as stack:
+            try:
+                gemini = await to_thread.run_sync(lambda: stack.enter_context(GeminiClient()))
+            except Exception as exc:
+                logging.getLogger("uvicorn.error").info("Asistente inicio: motivo=gemini tipo=%s", type(exc).__name__)
+                return fallback({})
+            if not await understands(question, gemini):
+                return NOT_UNDERSTOOD
             try:
                 database = await to_thread.run_sync(lambda: stack.enter_context(Database(assistant=True)))
                 service = await to_thread.run_sync(lambda: SQLService(database, load_policy()))
-                gemini = await to_thread.run_sync(lambda: stack.enter_context(GeminiClient()))
+                schema = (StoreSQLService(service, store) if store else service).get_schema()
+            except Exception as exc:
+                logging.getLogger("uvicorn.error").info("Asistente inicio: motivo=base tipo=%s", type(exc).__name__)
+                return await advise(question, gemini=gemini, schema=schema)
+            try:
+                return await run_assistant(question, store, service=service, gemini=gemini)
             except Exception:
-                raise APIError(503, "ASISTENTE_NO_DISPONIBLE", "No se pudo iniciar el asistente de consulta.") from None
-            return await run_assistant(question, store, service=service, gemini=gemini)
+                return fallback(schema, "No se pudo completar la consulta del asistente")
 
 
 async def run_assistant(question: str, store: str | None, *, service: SQLService, gemini: GeminiClient) -> str:

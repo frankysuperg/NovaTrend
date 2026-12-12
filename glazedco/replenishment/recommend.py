@@ -32,6 +32,9 @@ OUTPUT_COLUMNS = [
     "sku", "store_id", "cantidad", "fecha_pedido",
     "riesgo_quiebre", "riesgo_exceso", "motivo",
     "stock_seguridad", "fuente_desviacion", "valores_por_defecto",
+    "razon_pedido", "punto_pedido", "plazo_entrega_dias", "vida_util_dias",
+    "vida_util_limita", "cobertura_semanas", "existencias", "unidades_en_camino",
+    "sin_historial_suficiente", "costo_confiable", "inventario_valido", "fecha_corte",
 ]
 
 
@@ -366,6 +369,22 @@ def recommend_replenishment(
             "stock_seguridad": safety,
             "fuente_desviacion": sigma_source,
             "valores_por_defecto": any("por defecto" in note for note in notes),
+            # Datos de presentación ya calculados: no intervienen en decisiones.
+            "razon_pedido": ("sin_demanda" if zero_demand else "pedido" if cantidad > 0
+                             else "exceso" if riesgo_exceso == "alto"
+                             else "no_evaluable" if "desconocido" in (riesgo_quiebre, riesgo_exceso)
+                             else "cubierto"),
+            "punto_pedido": rop,
+            "plazo_entrega_dias": lead_days,
+            "vida_util_dias": row.shelf_life_days if bool(row.is_perishable) else np.nan,
+            "vida_util_limita": bool(row.is_perishable) and cobertura_dias < config.cobertura_objetivo_dias,
+            "cobertura_semanas": weeks_cover,
+            "existencias": row.existencias,
+            "unidades_en_camino": row.en_transito,
+            "sin_historial_suficiente": sigma_source != "serie",
+            "costo_confiable": np.isfinite(unit_cost) and unit_cost > 0 and np.isfinite(unit_margin),
+            "inventario_valido": inventory_known,
+            "fecha_corte": as_of.isoformat(),
             "priority_score": score,
             "investment": investment if np.isfinite(investment) else float("inf"),
             "needs_order": cantidad > 0,
@@ -398,6 +417,7 @@ def recommend_replenishment(
     kept = ordered.loc[ordered.funded].copy()
     if not excluded.empty:
         excluded["cantidad"] = 0
+        excluded["razon_pedido"] = "presupuesto"
         excluded["motivo"] = excluded.motivo.map(lambda text: f"Fuera de presupuesto; {text}")
     out = pd.concat([kept, excluded], ignore_index=True)
     return out[OUTPUT_COLUMNS].sort_values(["store_id", "sku"], kind="stable").reset_index(drop=True)

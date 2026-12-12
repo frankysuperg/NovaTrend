@@ -42,8 +42,10 @@ def test_perfiles_envian_parametros_oficiales_y_politica(profile, temperature, s
     assert isinstance(kwargs["config"], types.GenerateContentConfig)
     assert kwargs["config"].temperature == temperature
     prompt = kwargs["config"].system_instruction
-    for text in ("solo los datos entregados", "no tengo ese dato", "Nunca inventes métricas, resultados de consultas ni fuentes"):
+    for text in ("solo los datos entregados", "Nunca inventes métricas, resultados de consultas ni fuentes"):
         assert text in prompt
+    if profile != "sql":
+        assert "no tengo ese dato" in prompt
     assert kwargs["config"].tools is None
     assert kwargs["config"].response_mime_type is None
     assert kwargs["config"].response_json_schema is None
@@ -71,6 +73,16 @@ def test_structured_generation_sends_shared_contract_to_sdk(sdk):
     assert proposal["properties"]["hecho"]["type"] == "integer"
     assert proposal["properties"]["evidencias"]["items"]["type"] == "string"
     assert proposal["additionalProperties"] is False
+
+
+def test_conversational_prompt_uses_creative_temperature(sdk):
+    client = GeminiClient(GeminiConfig("llave-ficticia", "modelo-ficticio"), sdk_client=sdk)
+    client.generate("Pregunta con contexto", profile="creative", prompt_name="advisor")
+    config = sdk.models.generate_content.call_args.kwargs["config"]
+    assert config.temperature == 0.9
+    assert "Eres Novy" in config.system_instruction
+    assert "NUNCA muestres JSON" in config.system_instruction
+    assert config.response_json_schema is None
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])

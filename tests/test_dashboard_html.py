@@ -41,7 +41,7 @@ def test_root_serves_html_during_warmup_and_has_no_external_urls():
             response = client.get("/")
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/html")
-            assert "Glazed Co." in response.text
+            assert "NovaTrend" in response.text
             assert "Access-Control-Allow-Origin" not in response.headers
             assert not re.search(r"(?:https?:)?//[a-zA-Z0-9]", response.text)
             parsed = Resources()
